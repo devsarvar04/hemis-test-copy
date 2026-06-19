@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAnalytics } from "firebase/analytics";
+import { getFirestore, collection, addDoc } from "firebase/firestore";
 
 const firebaseConfig = {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -13,3 +14,19 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const analytics = getAnalytics(app);
+
+export const db = getFirestore(app);
+
+export const sendResultToFirebase = async (resultData) => {
+    try {
+        const docRef = await addDoc(collection(db, "results"), {
+            ...resultData,
+            createdAt: new Date()
+        });
+        console.log("Natija muvaffaqiyatli saqlandi! ID:", docRef.id);
+        return true;
+    } catch (error) {
+        console.error("Firebase-ga yuborishda xatolik yuz berdi:", error);
+        return false;
+    }
+};
