@@ -2,18 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { questions as examQuestions } from './questions';
 import { sendResultToFirebase } from './firebase';
 
-function shuffleAndPick(array, count = 100) {
+function shuffleAndPick(array) {
   if (!array || !Array.isArray(array)) return [];
 
   const validQuestions = array.filter(q => q && q.question && Array.isArray(q.options));
-  const shuffledQuestions = [...validQuestions];
 
-  for (let i = shuffledQuestions.length - 1; i > 0; i--) {
+  const shuffled = [...validQuestions];
+  for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [shuffledQuestions[i], shuffledQuestions[j]] = [shuffledQuestions[j], shuffledQuestions[i]];
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
 
-  return shuffledQuestions.slice(0, count).map(q => {
+  const picked = shuffled.slice(0, 100);
+
+  return picked.map(q => {
     const shuffledOptions = [...q.options];
     for (let i = shuffledOptions.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -135,16 +137,52 @@ export default function App() {
   const calculateResult = () => {
     let correctCount = 0;
     const validQuestions = questions.filter(q => q && q.numb !== undefined);
+
+    const stats = {};
+
     validQuestions.forEach((q) => {
-      if (selectedAnswers[q.numb] === q.answer) {
+      const isCorrect = selectedAnswers[q.numb] === q.answer;
+      if (isCorrect) {
         correctCount++;
       }
+
+      const cat = q.category || "Noma'lum Fan";
+      if (!stats[cat]) {
+        stats[cat] = { correct: 0, total: 0 };
+      }
+      stats[cat].total++;
+      if (isCorrect) {
+        stats[cat].correct++;
+      }
     });
+
+    const rawPercentage = validQuestions.length > 0 ? (correctCount / validQuestions.length) * 100 : 0;
+
+    const categories = Object.keys(stats);
+    let totalCategoryPercentages = 0;
+    categories.forEach(catName => {
+      const catStat = stats[catName];
+      const catPercentage = catStat.total > 0 ? (catStat.correct / catStat.total) * 100 : 0;
+      totalCategoryPercentages += catPercentage;
+    });
+
+    const weightedPercentage = categories.length > 0 ? totalCategoryPercentages / categories.length : 0;
+
+    const PASSING_THRESHOLD = 60;
+    let totalPassReadiness = (rawPercentage / PASSING_THRESHOLD) * 100;
+    let weightedPassReadiness = (weightedPercentage / PASSING_THRESHOLD) * 100;
+
+    if (totalPassReadiness > 100) totalPassReadiness = 100;
+    if (weightedPassReadiness > 100) weightedPassReadiness = 100;
+
     return {
       total: validQuestions.length,
       correct: correctCount,
       wrong: validQuestions.length - correctCount,
-      percentage: validQuestions.length > 0 ? ((correctCount / validQuestions.length) * 100).toFixed(1) : "0.0",
+      percentage: rawPercentage.toFixed(1),
+      weightedPercentage: weightedPercentage.toFixed(1),
+      totalPassReadiness: totalPassReadiness.toFixed(1),
+      weightedPassReadiness: weightedPassReadiness.toFixed(1)
     };
   };
 
@@ -157,7 +195,10 @@ export default function App() {
         total_questions: result.total,
         correct_answers: result.correct,
         wrong_answers: result.wrong,
-        score_percentage: result.percentage
+        score_percentage: result.percentage,
+        weighted_percentage: result.weightedPercentage,
+        total_pass_readiness: result.totalPassReadiness,
+        weighted_pass_readiness: result.weightedPassReadiness
       };
       sendResultToFirebase(dataToSave);
       setIsSent(true);
@@ -186,7 +227,7 @@ export default function App() {
       return;
     }
 
-    const generatedQuestions = shuffleAndPick(examQuestions, 100);
+    const generatedQuestions = shuffleAndPick(examQuestions);
     setQuestions(generatedQuestions);
     setCurrentIdx(0);
     setSelectedAnswers({});
@@ -266,7 +307,7 @@ export default function App() {
 
   if (isFinished) {
     const result = calculateResult();
-    const pct = parseFloat(result.percentage);
+    const pct = parseFloat(result.weightedPercentage);
 
     let notificationText = "";
     let alertBg = "";
@@ -314,9 +355,21 @@ export default function App() {
                 <span>Xato javoblar:</span>
                 <span className="font-semibold text-red-500">{result.wrong} ta</span>
               </div>
+              <div className="flex justify-between border-b pb-1">
+                <span>Umumiy to'plangan ball:</span>
+                <span className="font-semibold text-gray-700">{result.percentage} %</span>
+              </div>
+              <div className="flex justify-between border-b pb-1">
+                <span>Fanlar nisbatida ball:</span>
+                <span className="font-semibold text-purple-600">{result.weightedPercentage} %</span>
+              </div>
+              <div className="flex justify-between border-b pb-1 pt-1">
+                <span className="font-medium text-gray-900">Umumiy ballga nisbatan o'tish foizi:</span>
+                <span className="font-bold text-blue-600">{result.totalPassReadiness} %</span>
+              </div>
               <div className="flex justify-between pt-1">
-                <span className="font-medium text-gray-900">To'plangan ball:</span>
-                <span className="font-bold text-blue-600">{result.percentage} %</span>
+                <span className="font-medium text-gray-900">Fanlar nisbatida o'tish foizi:</span>
+                <span className="font-bold text-emerald-600">{result.weightedPassReadiness} %</span>
               </div>
             </div>
 
