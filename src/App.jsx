@@ -168,12 +168,17 @@ export default function App() {
 
     const weightedPercentage = categories.length > 0 ? totalCategoryPercentages / categories.length : 0;
 
-    const PASSING_THRESHOLD = 60;
-    let totalPassReadiness = (rawPercentage / PASSING_THRESHOLD) * 100;
-    let weightedPassReadiness = (weightedPercentage / PASSING_THRESHOLD) * 100;
+    const getGrade = (pct) => {
+      if (pct < 60) return 2;
+      if (pct < 70) return 3;
+      if (pct < 90) return 4;
+      return 5;
+    };
 
-    if (totalPassReadiness > 100) totalPassReadiness = 100;
-    if (weightedPassReadiness > 100) weightedPassReadiness = 100;
+    const getReadiness = (pct, threshold) => {
+      let r = (pct / threshold) * 100;
+      return r > 100 ? 100 : r;
+    };
 
     return {
       total: validQuestions.length,
@@ -181,8 +186,17 @@ export default function App() {
       wrong: validQuestions.length - correctCount,
       percentage: rawPercentage.toFixed(1),
       weightedPercentage: weightedPercentage.toFixed(1),
-      totalPassReadiness: totalPassReadiness.toFixed(1),
-      weightedPassReadiness: weightedPassReadiness.toFixed(1)
+
+      rawGrade: getGrade(rawPercentage),
+      weightedGrade: getGrade(weightedPercentage),
+
+      raw3Readiness: getReadiness(rawPercentage, 60).toFixed(1),
+      raw4Readiness: getReadiness(rawPercentage, 70).toFixed(1),
+      raw5Readiness: getReadiness(rawPercentage, 90).toFixed(1),
+
+      weighted3Readiness: getReadiness(weightedPercentage, 60).toFixed(1),
+      weighted4Readiness: getReadiness(weightedPercentage, 70).toFixed(1),
+      weighted5Readiness: getReadiness(weightedPercentage, 90).toFixed(1),
     };
   };
 
@@ -197,8 +211,11 @@ export default function App() {
         wrong_answers: result.wrong,
         score_percentage: result.percentage,
         weighted_percentage: result.weightedPercentage,
-        total_pass_readiness: result.totalPassReadiness,
-        weighted_pass_readiness: result.weightedPassReadiness
+        raw_grade: result.rawGrade,
+        weighted_grade: result.weightedGrade,
+        weighted_3_readiness: result.weighted3Readiness,
+        weighted_4_readiness: result.weighted4Readiness,
+        weighted_5_readiness: result.weighted5Readiness
       };
       sendResultToFirebase(dataToSave);
       setIsSent(true);
@@ -307,21 +324,31 @@ export default function App() {
 
   if (isFinished) {
     const result = calculateResult();
-    const pct = parseFloat(result.weightedPercentage);
+    const grade = result.weightedGrade;
 
     let notificationText = "";
     let alertBg = "";
 
-    if (pct < 60) {
-      notificationText = "O‘qimapsanda student, yiqilding. Kredit to‘lab qayta topshirasan kelasi yil. 😢";
+    if (grade === 2) {
+      notificationText = "O‘qimapsanda student, 2 (qoniqarsiz). Kredit to‘lab qayta topshirasan kelasi yil. 😢";
       alertBg = "bg-red-50 border-red-200 text-red-700";
-    } else if (pct >= 60 && pct < 86) {
-      notificationText = "Amallab o‘tding lekin qoyil qomadim kam o‘qibsan. 😐";
+    } else if (grade === 3) {
+      notificationText = "Yaxshi emas, amallab 3 (qoniqarli) olding. Kam o‘qibsan. 😐";
       alertBg = "bg-amber-50 border-amber-200 text-amber-700";
+    } else if (grade === 4) {
+      notificationText = "Yaxshi natija, 4 (yaxshi) baho! Yana ozgina harakat qilsang bo'lar edi. 🙂";
+      alertBg = "bg-blue-50 border-blue-200 text-blue-700";
     } else {
-      notificationText = "Malades katta natija qizil diplom beraman senga! 🎖️🔥";
+      notificationText = "Malades, super natija! 5 (a'lo) baho, senga qizil diplom beraman! 🎖️🔥";
       alertBg = "bg-green-50 border-green-200 text-green-700";
     }
+
+    const getGradeLabel = (g) => {
+      if (g === 5) return "5 (A'lo)";
+      if (g === 4) return "4 (Yaxshi)";
+      if (g === 3) return "3 (Qoniarli)";
+      return "2 (Qoniqarsiz)";
+    };
 
     return (
       <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center p-4 text-[#495057]">
@@ -363,13 +390,28 @@ export default function App() {
                 <span>Fanlar nisbatida ball:</span>
                 <span className="font-semibold text-purple-600">{result.weightedPercentage} %</span>
               </div>
-              <div className="flex justify-between border-b pb-1 pt-1">
-                <span className="font-medium text-gray-900">Umumiy ballga nisbatan o'tish foizi:</span>
-                <span className="font-bold text-blue-600">{result.totalPassReadiness} %</span>
+
+              <div className="flex justify-between border-b pb-1 pt-1 font-bold text-gray-900">
+                <span>Yakuniy Imtihon Bahosi:</span>
+                <span className={grade === 5 ? "text-green-600" : grade === 4 ? "text-blue-600" : grade === 3 ? "text-amber-600" : "text-red-600"}>
+                  {getGradeLabel(grade)}
+                </span>
               </div>
-              <div className="flex justify-between pt-1">
-                <span className="font-medium text-gray-900">Fanlar nisbatida o'tish foizi:</span>
-                <span className="font-bold text-emerald-600">{result.weightedPassReadiness} %</span>
+
+              <div className="pt-2 space-y-1 text-xs text-gray-500">
+                <div className="font-semibold text-gray-700 mb-1">Baholar bo'yicha tayyorgarlik darajasi:</div>
+                <div className="flex justify-between">
+                  <span>3-lik marrasi (60 ball):</span>
+                  <span className="font-bold text-amber-600">{result.weighted3Readiness} %</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>4-lik marrasi (70 ball):</span>
+                  <span className="font-bold text-blue-600">{result.weighted4Readiness} %</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>5-lik marrasi (90 ball):</span>
+                  <span className="font-bold text-green-600">{result.weighted5Readiness} %</span>
+                </div>
               </div>
             </div>
 
