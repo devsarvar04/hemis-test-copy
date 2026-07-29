@@ -330,16 +330,16 @@ export default function App() {
     let alertBg = "";
 
     if (grade === 2) {
-      notificationText = "O‘qimapsanda student, 2 (qoniqarsiz). Kredit to‘lab qayta topshirasan kelasi yil. 😢";
+      notificationText = "O'qimapsanda bahoying 2";
       alertBg = "bg-red-50 border-red-200 text-red-700";
     } else if (grade === 3) {
-      notificationText = "Yaxshi emas, amallab 3 (qoniqarli) olding. Kam o‘qibsan. 😐";
+      notificationText = "Yomonmas amallab 3 olding";
       alertBg = "bg-amber-50 border-amber-200 text-amber-700";
     } else if (grade === 4) {
-      notificationText = "Yaxshi natija, 4 (yaxshi) baho! Yana ozgina harakat qilsang bo'lar edi. 🙂";
+      notificationText = "Yaxshi natija 4 baho lekin bu kam";
       alertBg = "bg-blue-50 border-blue-200 text-blue-700";
     } else {
-      notificationText = "Malades, super natija! 5 (a'lo) baho, senga qizil diplom beraman! 🎖️🔥";
+      notificationText = "Malades 5";
       alertBg = "bg-green-50 border-green-200 text-green-700";
     }
 
