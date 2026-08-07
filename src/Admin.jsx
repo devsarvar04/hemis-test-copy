@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { db, auth } from './firebase';
 import { collection, getDocs, addDoc, deleteDoc, doc, writeBatch, query, orderBy } from 'firebase/firestore';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
@@ -13,6 +13,17 @@ export default function Admin() {
     const [bulkJson, setBulkJson] = useState('');
     const [newQ, setNewQ] = useState({ question: '', answer: '', category: '', options: ['', '', ''] });
 
+    const fetchQuestions = async () => {
+        const q = query(collection(db, 'questions'), orderBy('numb', 'desc'));
+        const snap = await getDocs(q);
+        setQuestions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    };
+
+    const fetchResults = async () => {
+        const snap = await getDocs(collection(db, 'results'));
+        setResults(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    };
+
     useEffect(() => {
         const unsub = onAuthStateChanged(auth, (u) => setUser(u));
         return () => unsub();
@@ -24,17 +35,6 @@ export default function Admin() {
             fetchResults();
         }
     }, [user]);
-
-    const fetchQuestions = async () => {
-        const q = query(collection(db, 'questions'), orderBy('numb', 'desc'));
-        const snap = await getDocs(q);
-        setQuestions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    };
-
-    const fetchResults = async () => {
-        const snap = await getDocs(collection(db, 'results'));
-        setResults(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    };
 
     const handleLogin = async (e) => {
         e.preventDefault();

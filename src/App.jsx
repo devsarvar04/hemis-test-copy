@@ -1,31 +1,26 @@
-import React, { useState, useEffect } from 'react';
-import { questions as examQuestions } from './questions';
-import { sendResultToFirebase } from './firebase';
+import { useState, useEffect } from 'react';
+import { db, sendResultToFirebase } from './firebase';
+import { collection, getDocs } from 'firebase/firestore';
+import Admin from './Admin';
 
 function shuffleAndPick(array) {
-  if (!array || !Array.isArray(array)) return [];
-
-  const validQuestions = array.filter(q => q && q.question && Array.isArray(q.options));
-
-  const shuffled = [...validQuestions];
+  const shuffled = [...array];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
-
-  const picked = shuffled.slice(0, 100);
-
-  return picked.map(q => {
-    const shuffledOptions = [...q.options];
-    for (let i = shuffledOptions.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffledOptions[i], shuffledOptions[j]] = [shuffledOptions[j], shuffledOptions[i]];
-    }
-    return { ...q, options: shuffledOptions };
-  });
+  return shuffled.slice(0, 100).map(q => ({
+    ...q,
+    options: q.options ? [...q.options].sort(() => Math.random() - 0.5) : []
+  }));
 }
 
 export default function App() {
+  const isAdminMode = window.location.pathname === '/admin';
+  const [dbQuestions, setDbQuestions] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Talaba ma'lumotlari
   const [student, setStudent] = useState(() => {
     try {
       const saved = localStorage.getItem('hemis_student');
@@ -78,6 +73,23 @@ export default function App() {
     return localStorage.getItem('hemis_isSent') === 'true';
   });
 
+  // Firestore'dan savollarni yuklab olish
+  useEffect(() => {
+    const loadQuestions = async () => {
+      try {
+        const snap = await getDocs(collection(db, 'questions'));
+        const list = snap.docs.map(doc => doc.data());
+        setDbQuestions(list);
+      } catch (error) {
+        console.error("Savollarni yuklashda xatolik:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    loadQuestions();
+  }, []);
+
+  // LocalStorage sync
   useEffect(() => {
     localStorage.setItem('hemis_student', JSON.stringify(student));
   }, [student]);
@@ -110,19 +122,25 @@ export default function App() {
     localStorage.setItem('hemis_isSent', isSent);
   }, [isSent]);
 
+  // Taymer
   useEffect(() => {
     if (!isLoggedIn || isFinished) return;
-    if (timeLeft <= 0) {
-      setIsFinished(true);
-      return;
-    }
+
     const timer = setInterval(() => {
-      setTimeLeft((prev) => prev - 1);
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          // When time runs out, mark finished and set to 0
+          setIsFinished(true);
+          return 0;
+        }
+        return prev - 1;
+      });
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [timeLeft, isLoggedIn, isFinished]);
+  }, [isLoggedIn, isFinished]);
 
+  // Sahifadan chiqib ketish ogohlantirishi
   useEffect(() => {
     const handleBeforeUnload = (e) => {
       if (isLoggedIn && !isFinished) {
@@ -134,26 +152,20 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isLoggedIn, isFinished]);
 
+  // Natijani hisoblash
   const calculateResult = () => {
     let correctCount = 0;
     const validQuestions = questions.filter(q => q && q.numb !== undefined);
-
     const stats = {};
 
     validQuestions.forEach((q) => {
       const isCorrect = selectedAnswers[q.numb] === q.answer;
-      if (isCorrect) {
-        correctCount++;
-      }
+      if (isCorrect) correctCount++;
 
       const cat = q.category || "Noma'lum Fan";
-      if (!stats[cat]) {
-        stats[cat] = { correct: 0, total: 0 };
-      }
+      if (!stats[cat]) stats[cat] = { correct: 0, total: 0 };
       stats[cat].total++;
-      if (isCorrect) {
-        stats[cat].correct++;
-      }
+      if (isCorrect) stats[cat].correct++;
     });
 
     const rawPercentage = validQuestions.length > 0 ? (correctCount / validQuestions.length) * 100 : 0;
@@ -200,27 +212,38 @@ export default function App() {
     };
   };
 
+  // Natijani Firebase'ga yuborish
   useEffect(() => {
-    if (isFinished && !isSent && questions.length > 0) {
-      const result = calculateResult();
-      const dataToSave = {
-        student_name: student.name,
-        student_group: student.group,
-        total_questions: result.total,
-        correct_answers: result.correct,
-        wrong_answers: result.wrong,
-        score_percentage: result.percentage,
-        weighted_percentage: result.weightedPercentage,
-        raw_grade: result.rawGrade,
-        weighted_grade: result.weightedGrade,
-        weighted_3_readiness: result.weighted3Readiness,
-        weighted_4_readiness: result.weighted4Readiness,
-        weighted_5_readiness: result.weighted5Readiness
-      };
-      sendResultToFirebase(dataToSave);
-      setIsSent(true);
-    }
-  }, [isFinished, isSent, questions]);
+    if (!(isFinished && !isSent && questions.length > 0)) return;
+    let mounted = true;
+
+    (async () => {
+      try {
+        const result = calculateResult();
+        const dataToSave = {
+          student_name: student.name,
+          student_group: student.group,
+          total_questions: result.total,
+          correct_answers: result.correct,
+          wrong_answers: result.wrong,
+          score_percentage: result.percentage,
+          weighted_percentage: result.weightedPercentage,
+          raw_grade: result.rawGrade,
+          weighted_grade: result.weightedGrade,
+          weighted_3_readiness: result.weighted3Readiness,
+          weighted_4_readiness: result.weighted4Readiness,
+          weighted_5_readiness: result.weighted5Readiness
+        };
+
+        await sendResultToFirebase(dataToSave);
+        if (mounted) setIsSent(true);
+      } catch (err) {
+        console.error('Failed to send result to Firebase:', err);
+      }
+    })();
+
+    return () => { mounted = false; };
+  }, [isFinished, isSent, questions, student.name, student.group]);
 
   const formatTime = (seconds) => {
     const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
@@ -244,7 +267,12 @@ export default function App() {
       return;
     }
 
-    const generatedQuestions = shuffleAndPick(examQuestions);
+    if (dbQuestions.length === 0) {
+      alert("Bazada hali savollar mavjud emas! Iltimos, Admin panel orqali savol yuklang.");
+      return;
+    }
+
+    const generatedQuestions = shuffleAndPick(dbQuestions);
     setQuestions(generatedQuestions);
     setCurrentIdx(0);
     setSelectedAnswers({});
@@ -277,6 +305,19 @@ export default function App() {
     setIsSent(false);
   };
 
+  // 1. Admin Mode
+  if (isAdminMode) return <Admin />;
+
+  // 2. Yuklanish holati
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center p-4">
+        <div className="text-gray-600 font-medium">Savollar bazasi yuklanmoqda...</div>
+      </div>
+    );
+  }
+
+  // 3. Login ekrani
   if (!isLoggedIn) {
     return (
       <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center p-4 text-[#495057]">
@@ -312,7 +353,7 @@ export default function App() {
             </div>
             <button
               type="submit"
-              className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm pt-2"
+              className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm pt-2 cursor-pointer"
             >
               Imtihonni boshlash
             </button>
@@ -322,6 +363,7 @@ export default function App() {
     );
   }
 
+  // 4. Imtihon yakunlanganda (Natijalar ekrani)
   if (isFinished) {
     const result = calculateResult();
     const grade = result.weightedGrade;
@@ -418,7 +460,7 @@ export default function App() {
             {result.wrong > 0 && (
               <button
                 onClick={() => setShowWrongAnswers(!showWrongAnswers)}
-                className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm font-semibold"
+                className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm font-semibold cursor-pointer"
               >
                 {showWrongAnswers ? "Xatolarni yashirish" : "Xato javob berilgan testlarni ko'rish"}
               </button>
@@ -472,7 +514,7 @@ export default function App() {
 
             <button
               onClick={handleClearAndReset}
-              className="w-full bg-[#34c38f] hover:bg-[#2ca67a] text-white font-medium py-2 rounded transition text-sm shadow-sm"
+              className="w-full bg-[#34c38f] hover:bg-[#2ca67a] text-white font-medium py-2 rounded transition text-sm shadow-sm cursor-pointer"
             >
               Chiqish / Yangi talaba
             </button>
@@ -484,6 +526,7 @@ export default function App() {
 
   const currentQuestion = questions[currentIdx];
 
+  // 5. Kesh yoki sessiya buzilgandagi holat
   if (isLoggedIn && (!questions || questions.length === 0 || !currentQuestion)) {
     return (
       <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center p-4">
@@ -493,7 +536,7 @@ export default function App() {
           </p>
           <button
             onClick={handleClearAndReset}
-            className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm uppercase tracking-wider text-xs"
+            className="w-full bg-[#556ee6] hover:bg-[#4458b8] text-white font-medium py-2 rounded transition text-sm shadow-sm uppercase tracking-wider text-xs cursor-pointer"
           >
             Tizimni tozalab, qayta kirish
           </button>
@@ -502,6 +545,7 @@ export default function App() {
     );
   }
 
+  // 6. Asosiy imtihon interfeysi
   return (
     <div className="min-h-screen bg-[#f8f9fa] flex flex-col text-[#495057] select-none">
       <header className="bg-[#2a3042] text-white h-16 px-6 flex justify-between items-center shadow-sm">
@@ -520,7 +564,7 @@ export default function App() {
           </div>
           <button
             onClick={() => { if (confirm("Imtihonni yakunlamoqchimisiz?")) setIsFinished(true); }}
-            className="bg-[#f46a6a] hover:bg-[#e15b5b] text-white text-xs font-semibold px-4 py-2 rounded transition uppercase tracking-wider"
+            className="bg-[#f46a6a] hover:bg-[#e15b5b] text-white text-xs font-semibold px-4 py-2 rounded transition uppercase tracking-wider cursor-pointer"
           >
             Yakunlash
           </button>
@@ -587,7 +631,7 @@ export default function App() {
             <button
               onClick={() => setCurrentIdx((prev) => Math.max(prev - 1, 0))}
               disabled={currentIdx === 0}
-              className="px-4 py-2 border border-gray-300 rounded text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+              className="px-4 py-2 border border-gray-300 rounded text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
             >
               ← Oldingi savol
             </button>
@@ -595,14 +639,14 @@ export default function App() {
             {currentIdx < questions.length - 1 ? (
               <button
                 onClick={() => setCurrentIdx((prev) => prev + 1)}
-                className="px-5 py-2 bg-[#556ee6] hover:bg-[#4458b8] text-white text-xs font-medium rounded transition shadow-sm"
+                className="px-5 py-2 bg-[#556ee6] hover:bg-[#4458b8] text-white text-xs font-medium rounded transition shadow-sm cursor-pointer"
               >
                 Keyingi savol →
               </button>
             ) : (
               <button
                 onClick={() => { if (confirm("Imtihonni yakunlamoqchimisiz?")) setIsFinished(true); }}
-                className="px-5 py-2 bg-[#34c38f] hover:bg-[#2ca67a] text-white text-xs font-medium rounded transition shadow-sm"
+                className="px-5 py-2 bg-[#34c38f] hover:bg-[#2ca67a] text-white text-xs font-medium rounded transition shadow-sm cursor-pointer"
               >
                 Imtihonni yakunlash
               </button>
@@ -630,7 +674,7 @@ export default function App() {
                   <button
                     key={q.numb || idx}
                     onClick={() => setCurrentIdx(idx)}
-                    className={`h-9 w-full rounded border text-xs font-bold transition flex items-center justify-center ${cellStyle}`}
+                    className={`h-9 w-full rounded border text-xs font-bold transition flex items-center justify-center cursor-pointer ${cellStyle}`}
                   >
                     {idx + 1}
                   </button>
