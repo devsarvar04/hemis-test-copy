@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { db, sendResultToFirebase } from './firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import Admin from './Admin';
@@ -153,7 +153,7 @@ export default function App() {
   }, [isLoggedIn, isFinished]);
 
   // Natijani hisoblash
-  const calculateResult = () => {
+  const calculateResult = useCallback(() => {
     let correctCount = 0;
     const validQuestions = questions.filter(q => q && q.numb !== undefined);
     const stats = {};
@@ -169,6 +169,9 @@ export default function App() {
     });
 
     const rawPercentage = validQuestions.length > 0 ? (correctCount / validQuestions.length) * 100 : 0;
+    const rawScore50 = validQuestions.length > 0
+      ? (correctCount / validQuestions.length) * 50
+      : 0;
 
     const categories = Object.keys(stats);
     let totalCategoryPercentages = 0;
@@ -183,7 +186,7 @@ export default function App() {
     const getGrade = (pct) => {
       if (pct < 60) return 2;
       if (pct < 70) return 3;
-      if (pct < 90) return 4;
+      if (pct < 86) return 4;
       return 5;
     };
 
@@ -198,19 +201,21 @@ export default function App() {
       wrong: validQuestions.length - correctCount,
       percentage: rawPercentage.toFixed(1),
       weightedPercentage: weightedPercentage.toFixed(1),
+      score50: rawScore50.toFixed(1),
+      passed: rawPercentage >= 86,
 
       rawGrade: getGrade(rawPercentage),
       weightedGrade: getGrade(weightedPercentage),
 
-      raw3Readiness: getReadiness(rawPercentage, 60).toFixed(1),
-      raw4Readiness: getReadiness(rawPercentage, 70).toFixed(1),
-      raw5Readiness: getReadiness(rawPercentage, 90).toFixed(1),
+      raw3Readiness: getReadiness(rawScore50, 30).toFixed(1),
+      raw4Readiness: getReadiness(rawScore50, 35).toFixed(1),
+      raw5Readiness: getReadiness(rawScore50, 43).toFixed(1),
 
-      weighted3Readiness: getReadiness(weightedPercentage, 60).toFixed(1),
-      weighted4Readiness: getReadiness(weightedPercentage, 70).toFixed(1),
-      weighted5Readiness: getReadiness(weightedPercentage, 90).toFixed(1),
+      weighted3Readiness: getReadiness(rawScore50, 30).toFixed(1),
+      weighted4Readiness: getReadiness(rawScore50, 35).toFixed(1),
+      weighted5Readiness: getReadiness(rawScore50, 43).toFixed(1),
     };
-  };
+  }, [questions, selectedAnswers]);
 
   // Natijani Firebase'ga yuborish
   useEffect(() => {
@@ -227,6 +232,8 @@ export default function App() {
           correct_answers: result.correct,
           wrong_answers: result.wrong,
           score_percentage: result.percentage,
+          score_50: result.score50,
+          passed: result.passed,
           weighted_percentage: result.weightedPercentage,
           raw_grade: result.rawGrade,
           weighted_grade: result.weightedGrade,
@@ -243,7 +250,7 @@ export default function App() {
     })();
 
     return () => { mounted = false; };
-  }, [isFinished, isSent, questions, student.name, student.group]);
+  }, [isFinished, isSent, questions, student.name, student.group, calculateResult]);
 
   const formatTime = (seconds) => {
     const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
@@ -366,24 +373,15 @@ export default function App() {
   // 4. Imtihon yakunlanganda (Natijalar ekrani)
   if (isFinished) {
     const result = calculateResult();
-    const grade = result.weightedGrade;
+    const grade = result.rawGrade;
 
-    let notificationText = "";
-    let alertBg = "";
-
-    if (grade === 2) {
-      notificationText = "O'qimapsanda bahoying 2";
-      alertBg = "bg-red-50 border-red-200 text-red-700";
-    } else if (grade === 3) {
-      notificationText = "Yomonmas amallab 3 olding";
-      alertBg = "bg-amber-50 border-amber-200 text-amber-700";
-    } else if (grade === 4) {
-      notificationText = "Yaxshi natija 4 baho lekin bu kam";
-      alertBg = "bg-blue-50 border-blue-200 text-blue-700";
-    } else {
-      notificationText = "Malades 5";
-      alertBg = "bg-green-50 border-green-200 text-green-700";
-    }
+    const { notificationText, alertBg } = !result.passed
+      ? { notificationText: `Imtihondan o'tmadingiz — 43 / 50 yoki 86% talab qilinadi`, alertBg: "bg-red-50 border-red-200 text-red-700" }
+      : grade === 3
+      ? { notificationText: "Imtihondan o'tdingiz — 3 (Qoniqarli)", alertBg: "bg-amber-50 border-amber-200 text-amber-700" }
+      : grade === 4
+      ? { notificationText: "Imtihondan o'tdingiz — 4 (Yaxshi)", alertBg: "bg-blue-50 border-blue-200 text-blue-700" }
+      : { notificationText: "Imtihondan o'tdingiz — 5 (A'lo)", alertBg: "bg-green-50 border-green-200 text-green-700" };
 
     const getGradeLabel = (g) => {
       if (g === 5) return "5 (A'lo)";
@@ -426,11 +424,11 @@ export default function App() {
               </div>
               <div className="flex justify-between border-b pb-1">
                 <span>Umumiy to'plangan ball:</span>
-                <span className="font-semibold text-gray-700">{result.percentage} %</span>
+                <span className="font-semibold text-gray-700">{result.score50} / 50 ball ({result.percentage}%)</span>
               </div>
               <div className="flex justify-between border-b pb-1">
-                <span>Fanlar nisbatida ball:</span>
-                <span className="font-semibold text-purple-600">{result.weightedPercentage} %</span>
+                <span>O‘tish marzasi:</span>
+                <span className="font-semibold text-purple-600">43 / 50 ball (86%)</span>
               </div>
 
               <div className="flex justify-between border-b pb-1 pt-1 font-bold text-gray-900">
@@ -443,15 +441,15 @@ export default function App() {
               <div className="pt-2 space-y-1 text-xs text-gray-500">
                 <div className="font-semibold text-gray-700 mb-1">Baholar bo'yicha tayyorgarlik darajasi:</div>
                 <div className="flex justify-between">
-                  <span>3-lik marrasi (60 ball):</span>
+                  <span>3-lik marrasi (30 / 50 ball):</span>
                   <span className="font-bold text-amber-600">{result.weighted3Readiness} %</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>4-lik marrasi (70 ball):</span>
+                  <span>4-lik marrasi (35 / 50 ball):</span>
                   <span className="font-bold text-blue-600">{result.weighted4Readiness} %</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>5-lik marrasi (90 ball):</span>
+                  <span>5-lik / o‘tish marrasi (43 / 50 ball):</span>
                   <span className="font-bold text-green-600">{result.weighted5Readiness} %</span>
                 </div>
               </div>

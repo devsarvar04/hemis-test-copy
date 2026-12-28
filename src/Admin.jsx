@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { db, auth } from './firebase';
 import { collection, getDocs, addDoc, deleteDoc, doc, writeBatch, query, orderBy } from 'firebase/firestore';
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
+import { digitalQuestions } from './digitalQuestions';
 
 export default function Admin() {
     const [user, setUser] = useState(null);
@@ -12,6 +13,11 @@ export default function Admin() {
     const [results, setResults] = useState([]);
     const [bulkJson, setBulkJson] = useState('');
     const [newQ, setNewQ] = useState({ question: '', answer: '', category: '', options: ['', '', ''] });
+
+    const getFirebaseErrorMessage = (error) => {
+        const code = error?.code ? `${error.code}: ` : '';
+        return `${code}${error?.message || "Noma'lum Firebase xatosi"}`;
+    };
 
     const fetchQuestions = async () => {
         const q = query(collection(db, 'questions'), orderBy('numb', 'desc'));
@@ -30,10 +36,15 @@ export default function Admin() {
     }, []);
 
     useEffect(() => {
-        if (user) {
-            fetchQuestions();
-            fetchResults();
-        }
+        if (!user) return;
+        (async () => {
+            try {
+                await fetchQuestions();
+                await fetchResults();
+            } catch (err) {
+                console.error('Error loading admin data:', err);
+            }
+        })();
     }, [user]);
 
     const handleLogin = async (e) => {
@@ -48,9 +59,14 @@ export default function Admin() {
 
     const handleAddQuestion = async (e) => {
         e.preventDefault();
-        await addDoc(collection(db, 'questions'), { ...newQ, numb: questions.length + 1 });
-        setNewQ({ question: '', answer: '', category: '', options: ['', '', ''] });
-        fetchQuestions();
+        try {
+            await addDoc(collection(db, 'questions'), { ...newQ, numb: questions.length + 1 });
+            setNewQ({ question: '', answer: '', category: '', options: ['', '', ''] });
+            await fetchQuestions();
+        } catch (error) {
+            console.error("Savol qo‘shishda xatolik:", error);
+            alert(getFirebaseErrorMessage(error));
+        }
     };
 
     const handleDelete = async (id) => {
@@ -72,8 +88,160 @@ export default function Admin() {
             alert("Tayyor!");
             setBulkJson('');
             fetchQuestions();
-        } catch {
-            alert("JSON xato!");
+        } catch (error) {
+            console.error("Massaviy yuklashda xatolik:", error);
+            if (error instanceof SyntaxError) {
+                alert("JSON xato!");
+            } else {
+                alert(getFirebaseErrorMessage(error));
+            }
+        }
+    };
+
+    const handleAddDigitalQuestions = async () => {
+        if (!confirm("20 ta kompyuter savodxonligi savolini bazaga qo‘shilsinmi?")) return;
+
+        try {
+            const normalizeQuestion = (value) => String(value || '')
+                .trim()
+                .replace(/\s+/g, ' ')
+                .toLowerCase();
+            const existingQuestions = new Set(
+                questions.map(q => normalizeQuestion(q.question))
+            );
+            const newQuestions = digitalQuestions.filter(
+                q => !existingQuestions.has(normalizeQuestion(q.question))
+            );
+
+            if (newQuestions.length === 0) {
+                alert("Bu 20 ta savol bazada allaqachon mavjud.");
+                return;
+            }
+
+            const highestNumber = questions.reduce((max, q) => {
+                const value = Number(q.numb);
+                return Number.isFinite(value) ? Math.max(max, value) : max;
+            }, 0);
+            const batch = writeBatch(db);
+
+            newQuestions.forEach((q, index) => {
+                const d = doc(collection(db, 'questions'));
+                batch.set(d, { ...q, numb: highestNumber + index + 1 });
+            });
+
+            await batch.commit();
+            alert(`${newQuestions.length} ta yangi savol qo‘shildi!`);
+            await fetchQuestions();
+        } catch (error) {
+            console.error("Savollarni qo‘shishda xatolik:", error);
+            alert(`Savollarni qo‘shib bo‘lmadi!\n${getFirebaseErrorMessage(error)}`);
+        }
+    };
+
+    const handleRemoveDuplicates = async () => {
+        if (!confirm("Takror savollar o‘chirilib, qolgan savollar qayta raqamlanadi. Davom ettirilsinmi?")) return;
+
+        try {
+            const normalizeQuestion = (value) => String(value || '')
+                .trim()
+                .replace(/\s+/g, ' ')
+                .toLowerCase();
+
+            const seen = new Set();
+            const uniqueQuestions = [];
+            let duplicateCount = 0;
+
+            for (const question of questions) {
+                const key = normalizeQuestion(question.question);
+                if (!key) continue;
+
+                if (seen.has(key)) {
+                    duplicateCount++;
+                    continue;
+                }
+
+                seen.add(key);
+                uniqueQuestions.push(question);
+            }
+
+            if (duplicateCount === 0) {
+                alert("Takror savollar topilmadi.");
+                return;
+            }
+
+            const seenIds = new Set(uniqueQuestions.map(q => q.id));
+            const duplicateIds = questions
+                .map(q => q.id)
+                .filter(id => !seenIds.has(id));
+
+            const operations = [
+                ...duplicateIds.map(id => ({ type: 'delete', id })),
+                ...uniqueQuestions.map((q, index) => ({
+                    type: 'update',
+                    id: q.id,
+                    data: { ...q, numb: index + 1 }
+                }))
+            ];
+
+            for (let start = 0; start < operations.length; start += 400) {
+                const batch = writeBatch(db);
+                const chunk = operations.slice(start, start + 400);
+
+                for (const operation of chunk) {
+                    const ref = doc(db, 'questions', operation.id);
+                    if (operation.type === 'delete') {
+                        batch.delete(ref);
+                    } else {
+                        const data = { ...operation.data };
+                        delete data.id;
+                        batch.set(ref, data);
+                    }
+                }
+
+                await batch.commit();
+            }
+
+            alert(`${duplicateCount} ta takror savol o‘chirildi va ${uniqueQuestions.length} ta noyob savol raqamlandi.`);
+            await fetchQuestions();
+        } catch (error) {
+            console.error("Takror savollarni tozalashda xatolik:", error);
+            alert(getFirebaseErrorMessage(error));
+        }
+    };
+
+    const handleReplaceWithDigitalQuestions = async () => {
+        if (!confirm("Bazadagi barcha eski savollar o‘chirilib, faqat 20 ta hozirgi test savoli qoladi. Davom ettirilsinmi?")) return;
+
+        try {
+            const operations = [
+                ...questions.map(q => ({ type: 'delete', id: q.id })),
+                ...digitalQuestions.map((q, index) => ({
+                    type: 'add',
+                    id: null,
+                    data: { ...q, numb: index + 1 }
+                }))
+            ];
+
+            for (let start = 0; start < operations.length; start += 400) {
+                const batch = writeBatch(db);
+                const chunk = operations.slice(start, start + 400);
+
+                for (const operation of chunk) {
+                    if (operation.type === 'delete') {
+                        batch.delete(doc(db, 'questions', operation.id));
+                    } else {
+                        batch.set(doc(collection(db, 'questions')), operation.data);
+                    }
+                }
+
+                await batch.commit();
+            }
+
+            alert("Eski savollar o‘chirildi. Bazada faqat 20 ta yangi test qoldi.");
+            await fetchQuestions();
+        } catch (error) {
+            console.error("Savollarni almashtirishda xatolik:", error);
+            alert(getFirebaseErrorMessage(error));
         }
     };
 
@@ -103,6 +271,22 @@ export default function Admin() {
             <main className="flex-1 p-10 overflow-y-auto">
                 {view === 'questions' && (
                     <div className="space-y-6">
+                        <div className="flex flex-wrap gap-3">
+                            <button
+                                type="button"
+                                onClick={handleRemoveDuplicates}
+                                className="bg-orange-500 text-white px-5 py-3 rounded font-bold"
+                            >
+                                TAKROR SAVOLLARNI TOZALASH
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleReplaceWithDigitalQuestions}
+                                className="bg-red-600 text-white px-5 py-3 rounded font-bold"
+                            >
+                                FAQAT 20 TA YANGI TESTNI QOLDIRISH
+                            </button>
+                        </div>
                         <form onSubmit={handleAddQuestion} className="bg-white p-6 rounded shadow grid grid-cols-2 gap-4">
                             <input type="text" placeholder="Savol" className="col-span-2 border p-2" value={newQ.question} onChange={e => setNewQ({ ...newQ, question: e.target.value })} />
                             <input type="text" placeholder="To'g'ri javob" className="border p-2" value={newQ.answer} onChange={e => setNewQ({ ...newQ, answer: e.target.value })} />
@@ -140,7 +324,9 @@ export default function Admin() {
                                     <tr key={r.id} className="border-b">
                                         <td className="p-4">{r.student_name}</td>
                                         <td className="p-4">{r.student_group}</td>
-                                        <td className="p-4 font-bold text-blue-600">{r.weighted_percentage}%</td>
+                                        <td className="p-4 font-bold text-blue-600">
+                                            {r.score_50 ? `${r.score_50} / 50 ball (${r.score_percentage || r.weighted_percentage}%)` : `${r.weighted_percentage}%`}
+                                        </td>
                                         <td className="p-4 font-bold text-emerald-600">{r.weighted_grade}</td>
                                     </tr>
                                 ))}
@@ -153,7 +339,10 @@ export default function Admin() {
                     <div className="bg-white p-8 rounded shadow space-y-4">
                         <h2 className="text-xl font-bold">JSON formatda yuklash</h2>
                         <textarea className="w-full h-96 border p-4 font-mono text-sm bg-gray-50" placeholder='[{ "numb": 1, "question": "...", "answer": "...", "options": [...], "category": "..." }]' value={bulkJson} onChange={e => setBulkJson(e.target.value)} />
-                        <button onClick={handleBulkUpload} className="bg-blue-600 text-white px-6 py-3 rounded font-bold">BAZAGA YUBORISH</button>
+                        <div className="flex gap-3">
+                            <button onClick={handleBulkUpload} className="bg-blue-600 text-white px-6 py-3 rounded font-bold">BAZAGA YUBORISH</button>
+                            <button onClick={handleAddDigitalQuestions} className="bg-emerald-600 text-white px-6 py-3 rounded font-bold">20 TA KOMPYUTER SAVODXONLIGI TESTINI QO‘SHISH</button>
+                        </div>
                     </div>
                 )}
             </main>
